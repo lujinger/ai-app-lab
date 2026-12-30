@@ -9,9 +9,8 @@ resp = httpx.post(
     json={
         "model": "deepseek-v4-flash",
         "messages": [
-            # {"role": "system", "content": "你是一个简洁的助手，回答不超过两句话。"},
-            {"role": "system", "content": "我刚才问了什么？"},
-            {"role": "user", "content": "用一句话解释什么是向量数据库"},
+            {"role": "system", "content": "你是一个简洁的助手，回答不超过两句话。"},
+            {"role": "user", "content": "用一句话解释什么是列表"},
         ],
     },
     timeout=60,
