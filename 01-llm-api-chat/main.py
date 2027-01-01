@@ -9,27 +9,37 @@ from pydantic import BaseModel, Field
 
 app = FastAPI(title="ai-app-lab")
 
+SYSTEM_MESSAGE = {"role": "system", "content": "你是一个简洁的助手。"}
+
+conversation_histories: dict[str, list[dict[str, str]]] = {}
 
 class ChatRequest(BaseModel):
+    session_id: str = Field(min_length=1, max_length=64)
     message: str = Field(min_length=1)
-
 
 def sse_event(data: dict) -> str:
     return f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
-async def stream_chat(message: str) -> AsyncGenerator[str, None]:
+async def stream_chat(
+    session_id: str,
+    message: str,
+) -> AsyncGenerator[str, None]:
     api_key = os.getenv("DEEPSEEK_API_KEY")
     if not api_key:
         yield sse_event({"type": "error", "content": "未设置 DEEPSEEK_API_KEY"})
         return
 
+    history = conversation_histories.setdefault(session_id, [])
+    messages = [
+        SYSTEM_MESSAGE,
+        *history,
+        {"role": "user", "content": message},
+    ]
+
     payload = {
         "model": "deepseek-v4-flash",
-        "messages": [
-            {"role": "system", "content": "你是一个简洁的助手。"},
-            {"role": "user", "content": message},
-        ],
+        "messages": messages,
         "stream": True,
         "stream_options": {"include_usage": True},
     }
@@ -82,6 +92,15 @@ async def stream_chat(message: str) -> AsyncGenerator[str, None]:
                     full_content += content
                     yield sse_event({"type": "answer", "content": content})
 
+    if full_content:
+        history.extend(
+            [
+                {"role": "user", "content": message},
+                {"role": "assistant", "content": full_content},
+            ]
+        )
+
+    print(f"[会话 {session_id}] 当前保存 {len(history)} 条历史消息")
     print(f"[完整回答] {full_content}")
     yield sse_event({"type": "done", "usage": usage})
 
@@ -94,7 +113,7 @@ async def root() -> dict:
 @app.post("/chat")
 async def chat(request: ChatRequest) -> StreamingResponse:
     return StreamingResponse(
-        stream_chat(request.message),
+        stream_chat(request.session_id, request.message),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
