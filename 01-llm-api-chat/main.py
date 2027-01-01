@@ -47,50 +47,66 @@ async def stream_chat(
     full_content = ""
     usage = None
 
-    async with httpx.AsyncClient(timeout=60) as client:
-        async with client.stream(
-            "POST",
-            "https://api.deepseek.com/chat/completions",
-            headers={"Authorization": f"Bearer {api_key}"},
-            json=payload,
-        ) as resp:
-            if resp.status_code != 200:
-                error_text = (await resp.aread()).decode("utf-8", errors="ignore")
-                yield sse_event(
-                    {
-                        "type": "error",
-                        "content": f"DeepSeek 返回 {resp.status_code}: {error_text}",
-                    }
-                )
-                return
+    try:
+        async with httpx.AsyncClient(timeout=60) as client:
+            async with client.stream(
+                    "POST",
+                    "https://api.deepseek.com/chat/completions",
+                    headers={"Authorization": f"Bearer {api_key}"},
+                    json=payload,
+            ) as resp:
+                if resp.status_code != 200:
+                    error_text = (await resp.aread()).decode(
+                        "utf-8", errors="ignore"
+                    )
+                    yield sse_event(
+                        {
+                            "type": "error",
+                            "content": f"DeepSeek 返回 {resp.status_code}: {error_text}",
+                        }
+                    )
+                    return
 
-            async for line in resp.aiter_lines():
-                if not line.startswith("data:"):
-                    continue
+                async for line in resp.aiter_lines():
+                    if not line.startswith("data:"):
+                        continue
 
-                data_text = line.removeprefix("data:").strip()
-                if data_text == "[DONE]":
-                    break
+                    data_text = line.removeprefix("data:").strip()
+                    if data_text == "[DONE]":
+                        break
 
-                chunk = json.loads(data_text)
+                    chunk = json.loads(data_text)
 
-                if chunk.get("usage"):
-                    usage = chunk["usage"]
+                    if chunk.get("usage"):
+                        usage = chunk["usage"]
 
-                choices = chunk.get("choices") or []
-                if not choices:
-                    continue
+                    choices = chunk.get("choices") or []
+                    if not choices:
+                        continue
 
-                delta = choices[0].get("delta") or {}
-                reasoning = delta.get("reasoning_content")
-                content = delta.get("content")
+                    delta = choices[0].get("delta") or {}
+                    reasoning = delta.get("reasoning_content")
+                    content = delta.get("content")
 
-                if reasoning:
-                    yield sse_event({"type": "reasoning", "content": reasoning})
+                    if reasoning:
+                        yield sse_event(
+                            {"type": "reasoning", "content": reasoning}
+                        )
 
-                if content:
-                    full_content += content
-                    yield sse_event({"type": "answer", "content": content})
+                    if content:
+                        full_content += content
+                        yield sse_event(
+                            {"type": "answer", "content": content}
+                        )
+    except httpx.HTTPError as exc:
+        print(f"[会话 {session_id}] 请求 DeepSeek 失败：{type(exc).__name__}")
+        yield sse_event(
+            {
+                "type": "error",
+                "content": f"请求 DeepSeek 失败（{type(exc).__name__}），请稍后重试",
+            }
+        )
+        return
 
     if full_content:
         history.extend(
